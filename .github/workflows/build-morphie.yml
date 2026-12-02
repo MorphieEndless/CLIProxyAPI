@@ -21,7 +21,7 @@ concurrency:
 env:
   GO_VERSION: '1.26.10'
   UPSTREAM_TAG: ${{ github.event.inputs.upstream_tag || 'v8.1.8' }}
-  RELEASE_VERSION: '8.1.8-morphie.1'
+  RELEASE_VERSION: '8.1.8-morphie.2'
 
 jobs:
   build-linux-amd64:
@@ -45,33 +45,37 @@ jobs:
           # v8.1.8 adapted files live in this branch payload
           cp overlay/.github/patch-payload/gemini_sanitize.go src/internal/signature/gemini_sanitize.go
           cp overlay/.github/patch-payload/apply-vertex-sig-patch.py src/patch-check.py
+          cp overlay/.github/patch-payload/apply-devin-cooling-patch.py src/patch-devin-cooling.py
           # files identical to the original patch branch are pulled as raw blobs
           curl -fsSL "${RAW}/${OLDBRANCH}/internal/signature/vertex_provenance.go" -o src/internal/signature/vertex_provenance.go
           curl -fsSL "${RAW}/${OLDBRANCH}/internal/signature/vertex_provenance_test.go" -o src/internal/signature/vertex_provenance_test.go
           curl -fsSL "${RAW}/${OLDBRANCH}/internal/runtime/executor/gemini_executor_signature_test.go" -o src/internal/runtime/executor/gemini_executor_signature_test.go
           curl -fsSL "${RAW}/${OLDBRANCH}/internal/runtime/executor/gemini_vertex_bare_tink_signature_test.go" -o src/internal/runtime/executor/gemini_vertex_bare_tink_signature_test.go
           cd src
-          # executor wiring is applied idempotently by the patch script
+          # executor wiring is applied idempotently by the patch scripts
           python3 patch-check.py
+          python3 patch-devin-cooling.py
           grep -c 'SanitizeVertexGeminiRequestThoughtSignaturesDoc(doc, "contents")' internal/runtime/executor/gemini_vertex_executor.go
+          grep -c 'modelScopedQuotaError' internal/runtime/executor/devin_executor.go
       - uses: actions/setup-go@v6
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
-      - name: Run signature and Vertex executor tests
+      - name: Run signature, config, Vertex, and Devin tests
         shell: bash
         run: |
           set -euo pipefail
           cd src
-          go vet ./internal/signature/... ./internal/runtime/executor/...
+          go vet ./internal/config/... ./internal/signature/... ./internal/runtime/executor/...
+          go test ./internal/config -run 'TestV8Validate_DevinModelLevelCooling|TestCloneForRuntime.*'
           go test ./internal/signature/...
-          go test ./internal/runtime/executor -run 'Test.*Vertex.*|TestGeminiExecutorReplacesVertexBareTinkSignature|TestAntigravityExecutorReplacesVertexBareTinkSignature|TestAntigravityReasoningReplay.*'
+          go test ./internal/runtime/executor -run 'Test.*Vertex.*|TestGeminiExecutorReplacesVertexBareTinkSignature|TestAntigravityExecutorReplacesVertexBareTinkSignature|TestAntigravityReasoningReplay.*|TestDevinQuotaExhaustedError.*|TestDevinModelScopedQuotaError'
       - name: Build Linux amd64 glibc binary (plugin-enabled)
         shell: bash
         run: |
           set -euo pipefail
           cd src
-          COMMIT="${UPSTREAM_TAG}+morphie.1"
+          COMMIT="${UPSTREAM_TAG}+morphie.2"
           BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           mkdir -p dist/archive
 
@@ -119,9 +123,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: morphie-latest
-          name: Morphie Patched CLIProxyAPI (v8.1.8 + Vertex ThoughtSignature Fix)
+          name: Morphie Patched CLIProxyAPI (v8.1.8 + Vertex ThoughtSignature & Devin ModelLevelCooling)
           body: |
-            Patched build of `CLIProxyAPI` v8.1.8 with B1 Vertex `thoughtSignature` key-domain sanitization + Vertex outbound signature provenance tracking.
+            Patched build of `CLIProxyAPI` v8.1.8 (`8.1.8-morphie.2`) with:
+            - B1 Vertex `thoughtSignature` key-domain sanitization + Vertex outbound signature provenance tracking
+            - `oauth.providers.devin.model-level-cooling` (PR #7495 adapted to v8.1.8) so quota-exhausted metered models do not lock unmetered models on the same credential
             v8.1.8 already includes the upstream fix for Devin Gemini thought-signature replay (#7842).
           files: |
             src/dist/CLIProxyAPI_morphie_linux_amd64.tar.gz
