@@ -32,7 +32,7 @@ def patch_config_types() -> None:
         "\tModelLevelCooling bool `yaml:\"model-level-cooling,omitempty\" json:\"model-level-cooling,omitempty\"`\n"
         "}"
     )
-    replace_once(p, old, new, "ModelLevelCooling bool")
+    replace_once(p, old, new, "ModelLevelCooling scopes Devin daily/weekly usage quota cooldowns")
 
 
 def patch_clone_test() -> None:
@@ -236,7 +236,7 @@ def patch_config_example() -> None:
         "    #   # each metered model still waits for the quota reset. Default: false\n"
         "    #   model-level-cooling: false"
     )
-    replace_once(p, old, new, "model-level-cooling: false")
+    replace_once(p, old, new, "Devin keeps serving unmetered models after the quota is exhausted")
 
 
 def main() -> int:

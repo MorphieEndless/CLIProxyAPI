@@ -56,6 +56,7 @@ jobs:
           python3 patch-check.py
           python3 patch-devin-cooling.py
           grep -c 'SanitizeVertexGeminiRequestThoughtSignaturesDoc(doc, "contents")' internal/runtime/executor/gemini_vertex_executor.go
+          grep -c 'ModelLevelCooling scopes Devin' internal/config/config_types.go
           grep -c 'modelScopedQuotaError' internal/runtime/executor/devin_executor.go
       - uses: actions/setup-go@v6
         with:
