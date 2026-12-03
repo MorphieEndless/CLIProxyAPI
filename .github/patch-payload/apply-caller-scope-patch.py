@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Idempotent patch: inject caller_scope as an internal match-only header
-for payload rule evaluation in helps/payload_finalizer.go.
+"""Idempotent patch (upstream v8.1.8 layout): inject caller_scope as an internal
+match-only header for payload rule evaluation in helps/payload_finalizer.go.
 
 The header x-cpa-internal-caller-scope is ONLY used inside the payload
 finalizer's rule matching (headers snapshot). It never leaves the process
@@ -17,15 +17,16 @@ if MARKER in src:
     print("patch already applied, skipping")
     sys.exit(0)
 
-# 1) extend imports
-import_anchor = 'import (\n\t"context"\n\n'
-import_replacement = 'import (\n\t"context"\n\t"net/http"\n\t"strings"\n\n'
-if import_anchor not in src:
-    print("FATAL: import anchor not found", file=sys.stderr)
-    sys.exit(1)
-src = src.replace(import_anchor, import_replacement, 1)
+# 1) add net/http to imports (strings is already imported upstream)
+if '"net/http"' not in src:
+    import_anchor = '\t"context"\n'
+    import_replacement = '\t"context"\n\t"net/http"\n'
+    if import_anchor not in src:
+        print("FATAL: import anchor not found", file=sys.stderr)
+        sys.exit(1)
+    src = src.replace(import_anchor, import_replacement, 1)
 
-# 2) inject caller scope header extraction
+# 2) inject caller scope header extraction after headers clone
 inject_anchor = "\theaders := opts.Headers.Clone()\n"
 inject_replacement = (
     "\theaders := opts.Headers.Clone()\n"
@@ -41,8 +42,8 @@ if inject_anchor not in src:
     sys.exit(1)
 src = src.replace(inject_anchor, inject_replacement, 1)
 
-# 3) append helper functions before the finalizer key type
-helper_anchor = "type payloadFinalizerKey struct{}"
+# 3) declare package-level helpers before newPayloadFinalizer
+helper_anchor = "func newPayloadFinalizer("
 helpers = (
     "// internalCallerScopeHeader is a match-only synthetic header carrying the\n"
     "// authenticated caller's irreversible scope hash. Payload rules may match on\n"
@@ -55,7 +56,7 @@ helpers = (
     "\tvalue, _ := metadata[cliproxyexecutor.CallerScopeMetadataKey].(string)\n"
     "\treturn strings.TrimSpace(value)\n"
     "}\n\n"
-    "type payloadFinalizerKey struct{}"
+    "func newPayloadFinalizer("
 )
 if helper_anchor not in src:
     print("FATAL: helper anchor not found", file=sys.stderr)
