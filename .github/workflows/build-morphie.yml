@@ -21,7 +21,7 @@ concurrency:
 env:
   GO_VERSION: '1.26.10'
   UPSTREAM_TAG: ${{ github.event.inputs.upstream_tag || 'v8.1.8' }}
-  RELEASE_VERSION: '8.1.8-morphie.2'
+  RELEASE_VERSION: '8.1.8-morphie.3'
 
 jobs:
   build-linux-amd64:
@@ -46,6 +46,8 @@ jobs:
           cp overlay/.github/patch-payload/gemini_sanitize.go src/internal/signature/gemini_sanitize.go
           cp overlay/.github/patch-payload/apply-vertex-sig-patch.py src/patch-check.py
           cp overlay/.github/patch-payload/apply-devin-cooling-patch.py src/patch-devin-cooling.py
+          cp overlay/.github/patch-payload/apply-caller-scope-patch.py src/patch-caller-scope.py
+          cp overlay/.github/patch-payload/payload_finalizer_caller_scope_test.go src/internal/runtime/executor/helps/payload_finalizer_caller_scope_test.go
           # files identical to the original patch branch are pulled as raw blobs
           curl -fsSL "${RAW}/${OLDBRANCH}/internal/signature/vertex_provenance.go" -o src/internal/signature/vertex_provenance.go
           curl -fsSL "${RAW}/${OLDBRANCH}/internal/signature/vertex_provenance_test.go" -o src/internal/signature/vertex_provenance_test.go
@@ -55,9 +57,11 @@ jobs:
           # executor wiring is applied idempotently by the patch scripts
           python3 patch-check.py
           python3 patch-devin-cooling.py
+          python3 patch-caller-scope.py
           grep -c 'SanitizeVertexGeminiRequestThoughtSignaturesDoc(doc, "contents")' internal/runtime/executor/gemini_vertex_executor.go
           grep -c 'ModelLevelCooling scopes Devin' internal/config/config_types.go
           grep -c 'modelScopedQuotaError' internal/runtime/executor/devin_executor.go
+          grep -c 'internalCallerScopeHeader' internal/runtime/executor/helps/payload_finalizer.go
       - uses: actions/setup-go@v6
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -70,13 +74,14 @@ jobs:
           go vet ./internal/config/... ./internal/signature/... ./internal/runtime/executor/...
           go test ./internal/config -run 'TestV8Validate_DevinModelLevelCooling|TestCloneForRuntime.*'
           go test ./internal/signature/...
+          go test ./internal/runtime/executor/helps -run 'TestPayloadFinalizer'
           go test ./internal/runtime/executor -run 'Test.*Vertex.*|TestGeminiExecutorReplacesVertexBareTinkSignature|TestAntigravityExecutorReplacesVertexBareTinkSignature|TestAntigravityReasoningReplay.*|TestDevinQuotaExhaustedError.*|TestDevinModelScopedQuotaError'
       - name: Build Linux amd64 glibc binary (plugin-enabled)
         shell: bash
         run: |
           set -euo pipefail
           cd src
-          COMMIT="${UPSTREAM_TAG}+morphie.2"
+          COMMIT="${UPSTREAM_TAG}+morphie.3"
           BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           mkdir -p dist/archive
 
@@ -124,11 +129,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: morphie-latest
-          name: Morphie Patched CLIProxyAPI (v8.1.8 + Vertex ThoughtSignature & Devin ModelLevelCooling)
+          name: Morphie Patched CLIProxyAPI (v8.1.8 + ThoughtSignature + ModelLevelCooling + CallerScopeMatching)
           body: |
-            Patched build of `CLIProxyAPI` v8.1.8 (`8.1.8-morphie.2`) with:
+            Patched build of `CLIProxyAPI` v8.1.8 (`8.1.8-morphie.3`) with:
             - B1 Vertex `thoughtSignature` key-domain sanitization + Vertex outbound signature provenance tracking
             - `oauth.providers.devin.model-level-cooling` (PR #7495 adapted to v8.1.8) so quota-exhausted metered models do not lock unmetered models on the same credential
+            - Caller-scope injection into payload rule matching: the authenticated caller's irreversible scope hash is exposed to `override`/`override-raw` rules via the match-only synthetic header `x-cpa-internal-caller-scope` (never forwarded upstream), enabling per-caller payload overrides such as per-key safety settings
             v8.1.8 already includes the upstream fix for Devin Gemini thought-signature replay (#7842).
           files: |
             src/dist/CLIProxyAPI_morphie_linux_amd64.tar.gz
